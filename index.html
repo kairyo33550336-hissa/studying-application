@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>究極・PDF暗記ノート</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <style>
+    :root {
+      --sheet-r: 255; --sheet-g: 0; --sheet-b: 0; --sheet-a: 0.8;
+    }
+    * { box-sizing: border-box; touch-action: none; user-select: none; }
+    html, body {
+      margin: 0; padding: 0; width: 100vw; height: 100vh; overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif;
+      background-color: #000; color: #fff; display: flex; flex-direction: column;
+    }
+
+    /* ツールバー */
+    .toolbar-container {
+      position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+      z-index: 100; width: calc(100% - 20px); max-width: 950px;
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .toolbar {
+      background: rgba(25, 25, 30, 0.85); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+      border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 14px;
+      padding: 6px 14px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.5); overflow-x: auto;
+    }
+    .tool-group { display: flex; align-items: center; gap: 8px; }
+    .divider { width: 1px; height: 20px; background: rgba(255,255,255,0.15); }
+
+    /* ボタン・コントロール */
+    .btn {
+      background: rgba(255,255,255,0.08); color: #fff; border: none;
+      padding: 8px 12px; border-radius: 8px; font-size: 13px; cursor: pointer;
+      display: flex; align-items: center; gap: 5px; transition: 0.2s;
+    }
+    .btn.active { background: #007aff; box-shadow: 0 0 10px rgba(0,122,255,0.5); }
+    .btn-danger { color: #ff453a; background: rgba(255,69,58,0.1); }
+    
+    .control-item { display: flex; align-items: center; gap: 5px; font-size: 11px; color: #ccc; }
+    input[type="range"] { -webkit-appearance: none; width: 60px; height: 3px; background: #444; border-radius: 2px; }
+    input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; background: #fff; border-radius: 50%; }
+
+    /* メインエリア */
+    .viewport {
+      flex: 1; width: 100%; height: 100vh; display: flex; justify-content: center; align-items: center;
+      background: #1a1a1a; padding-top: 80px;
+    }
+    .canvas-container { position: relative; background: #fff; box-shadow: 0 0 40px #000; }
+    canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+    #pdfCanvas { z-index: 1; }
+    #drawCanvas { z-index: 2; }
+
+    /* 部分赤シート */
+    #redSheet {
+      position: absolute; top: 100px; left: 100px; width: 200px; height: 150px;
+      background-color: rgba(var(--sheet-r), var(--sheet-g), var(--sheet-b), var(--sheet-a));
+      z-index: 10; border: 2px dashed rgba(255,255,255,0.5);
+      cursor: move; display: none;
+    }
+    #resizer {
+      position: absolute; bottom: 0; right: 0; width: 25px; height: 25px;
+      background: rgba(255,255,255,0.6); cursor: nwse-resize; border-radius: 5px 0 0 0;
+    }
+
+    #pageInfo { font-size: 12px; font-weight: bold; min-width: 40px; text-align: center; }
+  </style>
+</head>
+<body>
+
+  <div class="toolbar-container">
+    <div class="toolbar">
+      <div class="tool-group">
+        <button class="btn btn-primary" onclick="document.getElementById('pdfInput').click()"><i class="fa-solid fa-file-import"></i> PDF選択</button>
+        <input type="file" id="pdfInput" accept="application/pdf" style="display: none;">
+        <span id="pageInfo">- / -</span>
+      </div>
+      <div class="divider"></div>
+      <div class="tool-group">
+        <button class="btn mode-btn active" data-mode="draw"><i class="fa-solid fa-pen"></i> 書込</button>
+        <button class="btn mode-btn" data-mode="swipe"><i class="fa-solid fa-hand-pointer"></i> 移動(スワイプ)</button>
+        <button class="btn" id="sheetToggleBtn"><i class="fa-solid fa-square"></i> 赤シート</button>
+      </div>
+      <div class="divider"></div>
+      <div class="tool-group">
+        <input type="color" id="penColor" value="#0000ff" style="width:25px; height:25px; border:none; background:none;">
+        <button class="btn" id="eraserBtn"><i class="fa-solid fa-eraser"></i></button>
+        <button class="btn btn-danger" id="clearBtn"><i class="fa-solid fa-trash"></i></button>
+      </div>
+    </div>
+
+    <div class="toolbar" style="justify-content: center; gap: 20px;">
+      <div class="control-item">不透明度 <input type="range" id="opac" min="0" max="1" step="0.01" value="0.8"></div>
+      <div class="control-item">赤の強さ <input type="range" id="redSt" min="0" max="255" step="1" value="255"></div>
+      <div class="control-item">青緑混入 <input type="range" id="bgMix" min="0" max="100" step="1" value="0"></div>
+    </div>
+  </div>
+
+  <div class="viewport" id="viewport">
+    <div class="canvas-container" id="container">
+      <canvas id="pdfCanvas"></canvas>
+      <canvas id="drawCanvas"></canvas>
+      <div id="redSheet">
+        <div id="resizer"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+    const pdfCanvas = document.getElementById('pdfCanvas');
+    const drawCanvas = document.getElementById('drawCanvas');
+    const drawCtx = drawCanvas.getContext('2d');
+    const redSheet = document.getElementById('redSheet');
+    const container = document.getElementById('container');
+    const sheetToggleBtn = document.getElementById('sheetToggleBtn');
+    
+    let pdfDoc = null, pageNum = 1, isEraser = false, mode = 'draw';
+    let isSheetVisible = false;
+
+    // 色調整
+    function updateSheetColor() {
+      const a = document.getElementById('opac').value;
+      const r = document.getElementById('redSt').value;
+      const mix = document.getElementById('bgMix').value;
+      const g = Math.floor(mix * 0.8);
+      const b = Math.floor(mix * 0.5);
+      redSheet.style.backgroundColor = `rgba(${r}, ${g}, ${b}, ${a})`;
+    }
+    ['opac', 'redSt', 'bgMix'].forEach(id => document.getElementById(id).addEventListener('input', updateSheetColor));
+
+    // PDF読み込み
+    document.getElementById('pdfInput').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (file) {
+        const reader = new FileReader();
+        reader.onload = function(event) {
+          const typedarray = new Uint8Array(event.target.result);
+          pdfjsLib.getDocument({ data: typedarray }).promise.then(pdf => {
+            pdfDoc = pdf;
+            pageNum = 1;
+            renderPage(pageNum);
+          }).catch(err => {
+            alert('PDFの読み込みに失敗しました: ' + err.message);
+          });
+        };
+        reader.readAsArrayBuffer(file);
+      }
+    });
+
+    // ページ描画（高解像度化対応）
+    function renderPage(num) {
+      if (!pdfDoc) return;
+      pdfDoc.getPage(num).then(page => {
+        const vp = page.getViewport({ scale: 1 });
+        const scale = Math.min((window.innerWidth - 40) / vp.width, (window.innerHeight - 140) / vp.height);
+        
+        // 高解像度化用スケール倍率（Retina等対応。最低2倍で鮮明化）
+        const dpr = Math.max(window.devicePixelRatio || 1, 2);
+        
+        const cssWidth = Math.floor(vp.width * scale);
+        const cssHeight = Math.floor(vp.height * scale);
+
+        container.style.width = cssWidth + 'px';
+        container.style.height = cssHeight + 'px';
+        
+        // Canvasの解像度を倍率分引き上げる
+        pdfCanvas.width = cssWidth * dpr;
+        pdfCanvas.height = cssHeight * dpr;
+        drawCanvas.width = cssWidth * dpr;
+        drawCanvas.height = cssHeight * dpr;
+
+        // 手書きキャンバスの座標スケール調整
+        drawCtx.scale(dpr, dpr);
+        
+        // PDFのレンダリングビューポート設定
+        const renderViewport = page.getViewport({ scale: scale * dpr });
+        
+        page.render({ canvasContext: pdfCanvas.getContext('2d'), viewport: renderViewport }).promise.then(() => {
+          loadDrawing();
+        });
+        document.getElementById('pageInfo').textContent = `${num} / ${pdfDoc.numPages}`;
+      });
+    }
+
+    // 赤シートON/OFFトグル
+    sheetToggleBtn.addEventListener('click', () => {
+      isSheetVisible = !isSheetVisible;
+      redSheet.style.display = isSheetVisible ? 'block' : 'none';
+      sheetToggleBtn.classList.toggle('active', isSheetVisible);
+    });
+
+    // モード切替 (書込 / 移動)
+    document.querySelectorAll('.mode-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        mode = btn.dataset.mode;
+        document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        
+        if (mode === 'swipe') {
+          drawCanvas.style.cursor = 'grab';
+        } else {
+          drawCanvas.style.cursor = 'crosshair';
+        }
+      });
+    });
+
+    // 操作（描画 / スワイプ / 赤シート移動・リサイズ）
+    let isDown = false;
+    let startX = 0, startY = 0;
+    let initialW = 0, initialH = 0, isResizing = false, isDraggingSheet = false;
+
+    function getTouchPos(e) {
+      const rect = drawCanvas.getBoundingClientRect();
+      const t = e.touches && e.touches.length > 0 ? e.touches[0] : (e.changedTouches && e.changedTouches.length > 0 ? e.changedTouches[0] : e);
+      return {
+        x: t.clientX - rect.left,
+        y: t.clientY - rect.top,
+        clientX: t.clientX,
+        clientY: t.clientY
+      };
+    }
+
+    function handleStart(e) {
+      isDown = true;
+      const pos = getTouchPos(e);
+      startX = pos.clientX;
+      startY = pos.clientY;
+
+      if (isSheetVisible && (e.target === redSheet || e.target.id === 'resizer')) {
+        if (e.target.id === 'resizer') {
+          isResizing = true;
+          initialW = redSheet.offsetWidth;
+          initialH = redSheet.offsetHeight;
+        } else {
+          isDraggingSheet = true;
+        }
+        return;
+      }
+
+      if (mode === 'draw') {
+        drawCtx.beginPath();
+        drawCtx.moveTo(pos.x, pos.y);
+      }
+    }
+
+    function handleMove(e) {
+      if (!isDown) return;
+      const pos = getTouchPos(e);
+
+      if (isResizing) {
+        const dx = pos.clientX - startX;
+        const dy = pos.clientY - startY;
+        redSheet.style.width = Math.max(50, initialW + dx) + 'px';
+        redSheet.style.height = Math.max(50, initialH + dy) + 'px';
+      } else if (isDraggingSheet) {
+        const dx = pos.clientX - startX;
+        const dy = pos.clientY - startY;
+        redSheet.style.left = (redSheet.offsetLeft + dx) + 'px';
+        redSheet.style.top = (redSheet.offsetTop + dy) + 'px';
+        startX = pos.clientX;
+        startY = pos.clientY;
+      } else if (mode === 'draw') {
+        drawCtx.globalCompositeOperation = isEraser ? 'destination-out' : 'source-over';
+        drawCtx.strokeStyle = document.getElementById('penColor').value;
+        drawCtx.lineWidth = isEraser ? 30 : 3;
+        drawCtx.lineCap = 'round';
+        drawCtx.lineTo(pos.x, pos.y);
+        drawCtx.stroke();
+      }
+    }
+
+    function handleEnd(e) {
+      if (!isDown) return;
+      
+      if (!isResizing && !isDraggingSheet) {
+        if (mode === 'swipe') {
+          const pos = getTouchPos(e);
+          const diffX = pos.clientX - startX;
+          if (diffX < -40 && pdfDoc && pageNum < pdfDoc.numPages) {
+            saveDrawing();
+            pageNum++;
+            renderPage(pageNum);
+          } else if (diffX > 40 && pdfDoc && pageNum > 1) {
+            saveDrawing();
+            pageNum--;
+            renderPage(pageNum);
+          }
+        } else if (mode === 'draw') {
+          saveDrawing();
+        }
+      }
+
+      isDown = false;
+      isResizing = false;
+      isDraggingSheet = false;
+    }
+
+    // イベント登録
+    drawCanvas.addEventListener('mousedown', handleStart);
+    drawCanvas.addEventListener('touchstart', handleStart);
+
+    redSheet.addEventListener('mousedown', handleStart);
+    redSheet.addEventListener('touchstart', handleStart);
+
+    window.addEventListener('mousemove', handleMove);
+    window.addEventListener('touchmove', handleMove);
+
+    window.addEventListener('mouseup', handleEnd);
+    window.addEventListener('touchend', handleEnd);
+
+    // 保存・復元・ツール類
+    function saveDrawing() { if(pdfDoc) localStorage.setItem(`note_p${pageNum}`, drawCanvas.toDataURL()); }
+    function loadDrawing() {
+      const data = localStorage.getItem(`note_p${pageNum}`);
+      if(data) {
+        const img = new Image();
+        img.onload = () => {
+          // 保存された画像のスケールに合わせて描画
+          const dpr = Math.max(window.devicePixelRatio || 1, 2);
+          drawCtx.save();
+          drawCtx.setTransform(1, 0, 0, 1, 0, 0);
+          drawCtx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
+          drawCtx.drawImage(img, 0, 0);
+          drawCtx.restore();
+        };
+        img.src = data;
+      }
+    }
+
+    document.getElementById('eraserBtn').onclick = () => {
+      isEraser = !isEraser;
+      document.getElementById('eraserBtn').classList.toggle('active');
+    };
+    
+    document.getElementById('clearBtn').onclick = () => {
+      if(confirm('このページの手書きをすべて消去しますか？')){
+        const dpr = Math.max(window.devicePixelRatio || 1, 2);
+        drawCtx.save();
+        drawCtx.setTransform(1, 0, 0, 1, 0, 0);
+        drawCtx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
+        drawCtx.restore();
+        saveDrawing();
+      }
+    };
+  </script>
+</body>
+</html>
